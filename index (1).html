@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111317">
+<title>تطبيق التدريب</title>
+<script>
+/* ===== Early boot: hash params + dynamic iOS meta (before first paint) =====
+   Link format: https://<domain>/#m=<machine_id>&n=<app_name>&t=<pwpush_token>&id=<client_serial>
+   Hash is never sent to any server and link-preview bots never see the token. */
+(function () {
+  'use strict';
+  var LS_CFG = 'hmi_ios_cfg_v1';       // {m,n,id} — survives install (Safari & standalone share origin storage on iOS)
+  var LS_TOK = 'hmi_ios_token_v1';     // token parked ONLY until activation, then deleted
+  function parseHash() {
+    var h = (window.location.hash || '').replace(/^#/, '');
+    var out = {};
+    if (!h) return out;
+    h.split('&').forEach(function (pair) {
+      var i = pair.indexOf('=');
+      if (i < 0) return;
+      try { out[decodeURIComponent(pair.slice(0, i))] = decodeURIComponent(pair.slice(i + 1).replace(/\+/g, ' ')); } catch (e) {}
+    });
+    return out;
+  }
+  var p = parseHash();
+  var cfg = null;
+  try { cfg = JSON.parse(localStorage.getItem(LS_CFG) || 'null'); } catch (e) {}
+  if (p.m) {
+    cfg = { m: String(p.m).replace(/[^A-Za-z0-9._-]/g, ''), n: p.n || 'تطبيق التدريب', id: p.id || '' };
+    try {
+      localStorage.setItem(LS_CFG, JSON.stringify(cfg));
+      if (p.t) localStorage.setItem(LS_TOK, p.t);   // parked for standalone launch; deleted after activation
+      sessionStorage.setItem(LS_TOK, p.t || '');
+    } catch (e) {}
+  }
+  window.__HMI_CFG__ = cfg;
+  // Clean the URL immediately so the token does not linger in history/share sheets.
+  try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+  if (cfg && cfg.m) {
+    document.title = cfg.n || 'تطبيق التدريب';
+    var meta = document.createElement('meta');
+    meta.name = 'apple-mobile-web-app-title'; meta.content = cfg.n || 'تطبيق التدريب';
+    document.head.appendChild(meta);
+    var icon = document.createElement('link');
+    icon.rel = 'apple-touch-icon'; icon.href = './machines/' + encodeURIComponent(cfg.m) + '/icon.png';
+    document.head.appendChild(icon);
+    var icon2 = document.createElement('link');
+    icon2.rel = 'icon'; icon2.href = icon.href;
+    document.head.appendChild(icon2);
+    // Dynamic manifest (helps non-iOS; iOS relies on the meta tags above).
+    try {
+      var manifest = { name: cfg.n, short_name: cfg.n, display: 'standalone', orientation: 'landscape',
+        background_color: '#111317', theme_color: '#111317', start_url: './',
+        icons: [{ src: icon.href, sizes: '512x512', type: 'image/png' }] };
+      var ml = document.createElement('link');
+      ml.rel = 'manifest';
+      ml.href = 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(manifest));
+      document.head.appendChild(ml);
+    } catch (e) {}
+  }
+})();
+</script>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; padding:0; height:100%; background:#111317; color:#F3F4F6;
+    font-family:-apple-system,"Segoe UI",Tahoma,Arial,sans-serif; }
+  #rotateBar { display:none; position:fixed; top:0; left:0; right:0; z-index:60;
+    background:#1A1D24; border-bottom:1px solid #282C35; color:#9CA3AF;
+    text-align:center; font-size:13px; padding:calc(8px + env(safe-area-inset-top)) 12px 8px; }
+  @media (orientation: portrait) { body.app-open #rotateBar { display:block; } }
+  .screen { min-height:100%; display:flex; align-items:center; justify-content:center;
+    padding:calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom)); }
+  .card { width:100%; max-width:420px; background:#1A1D24; border:1px solid #282C35;
+    border-radius:14px; padding:28px 24px; text-align:center; }
+  .appIcon { width:84px; height:84px; border-radius:20px; margin:0 auto 16px; display:block;
+    background:#22262F; object-fit:cover; }
+  h1 { font-size:24px; margin:0 0 8px; font-weight:700; }
+  p.sub { color:#9CA3AF; font-size:15px; line-height:1.7; margin:0 0 20px; }
+  .steps { text-align:right; margin:0 0 8px; padding:0; list-style:none; }
+  .steps li { display:flex; gap:12px; align-items:flex-start; padding:12px 0;
+    border-bottom:1px solid #282C35; font-size:16px; line-height:1.6; }
+  .steps li:last-child { border-bottom:none; }
+  .num { flex:0 0 28px; width:28px; height:28px; border-radius:50%; background:#2563EB;
+    color:#fff; font-weight:700; display:flex; align-items:center; justify-content:center; font-size:14px; }
+  .btn { display:block; width:100%; min-height:56px; border:none; border-radius:14px;
+    background:#2563EB; color:#fff; font-size:18px; font-weight:700; cursor:pointer; padding:14px; }
+  .btn:disabled { opacity:.55; }
+  .btn.secondary { background:#22262F; color:#F3F4F6; border:1px solid #282C35; font-size:15px; min-height:48px; margin-top:12px; }
+  #status { min-height:24px; margin-top:16px; font-size:14px; color:#9CA3AF; line-height:1.6; }
+  #status.err { color:#F87171; }
+  .arrowDown { font-size:44px; line-height:1; margin:18px 0 4px; color:#2563EB;
+    animation:bounce 1.2s ease-in-out infinite; }
+  @keyframes bounce { 0%,100%{transform:translateY(0)} 50%{transform:translateY(10px)} }
+  .serial { color:#9CA3AF; font-size:12px; margin-top:18px; direction:ltr; }
+  #appFrame { position:fixed; inset:0; width:100%; height:100%; border:none; display:none; background:#111317; }
+  #watermark { position:fixed; bottom:calc(6px + env(safe-area-inset-bottom)); left:10px; z-index:50;
+    opacity:.10; pointer-events:none; color:#fff; font-size:12px; font-weight:700; direction:ltr; display:none; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div id="rotateBar">يُفضّل تدوير الهاتف بالعرض لتجربة أوضح</div>
+
+<!-- Gate A: in-app browser -->
+<div class="screen hidden" id="gateInApp">
+  <div class="card">
+    <img class="appIcon" id="iconA" alt="">
+    <h1 id="nameA">تطبيق التدريب</h1>
+    <p class="sub">للتثبيت الصحيح، اضغط على أيقونة Safari بالأسفل للفتح في متصفح سفاري</p>
+    <div class="arrowDown">⬇</div>
+    <button class="btn secondary" id="copyLinkBtn">نسخ رابط التثبيت</button>
+    <div id="statusA"></div>
+  </div>
+</div>
+
+<!-- Gate B: Safari, not installed -->
+<div class="screen hidden" id="gateSafari">
+  <div class="card">
+    <img class="appIcon" id="iconB" alt="">
+    <h1 id="nameB">تطبيق التدريب</h1>
+    <p class="sub">ثبّت التطبيق على شاشتك الرئيسية أولاً — التفعيل يبدأ من الأيقونة فقط:</p>
+    <ol class="steps">
+      <li><span class="num">1</span><span>اضغط زر المشاركة بالأسفل ⬆️</span></li>
+      <li><span class="num">2</span><span>اختر «إضافة إلى الشاشة الرئيسية»</span></li>
+      <li><span class="num">3</span><span>افتح التطبيق من الأيقونة الجديدة على شاشتك</span></li>
+    </ol>
+  </div>
+</div>
+
+<!-- Gate C: standalone welcome / activation -->
+<div class="screen hidden" id="gateWelcome">
+  <div class="card">
+    <img class="appIcon" id="iconC" alt="">
+    <h1 id="nameC">تطبيق التدريب</h1>
+    <p class="sub">اضغط للبدء — أول مرة فقط تحتاج إنترنت للتفعيل، وبعدها يعمل التطبيق أوفلاين بالكامل.</p>
+    <button class="btn" id="startBtn">ابدأ التشغيل</button>
+    <div id="status"></div>
+    <div class="serial" id="serialLine"></div>
+  </div>
+</div>
+
+<!-- Error / no config -->
+<div class="screen hidden" id="gateError">
+  <div class="card">
+    <h1>رابط غير مكتمل</h1>
+    <p class="sub" id="errorText">افتح رابط التثبيت الأصلي الذي وصلك في متصفح سفاري، ثم أضِف التطبيق إلى الشاشة الرئيسية وافتحه من الأيقونة.</p>
+  </div>
+</div>
+
+<iframe id="appFrame" title="app"></iframe>
+<div id="watermark"></div>
+
+<script>
+'use strict';
+/* ================= HMI iOS PWA Shell =================
+   Payload format (see README.md): "HSI1" | iv[12] | AES-256-GCM(K, iv, AAD=header[16], gzip) | tag[16]
+   K = raw 32-byte K_remote delivered once via pwpush (base64). Plaintext after gunzip:
+   HSW1 container (same as Android) OR single HTML OR JSON bundle {files:{path:base64}}. */
+var LS_TOK = 'hmi_ios_token_v1';
+var cfg = window.__HMI_CFG__ || null;
+var $ = function (id) { return document.getElementById(id); };
+
+function show(id) {
+  ['gateInApp','gateSafari','gateWelcome','gateError'].forEach(function (g) {
+    $(g).classList.toggle('hidden', g !== id);
+  });
+}
+function setStatus(msg, isErr) {
+  var s = $('status'); s.textContent = msg || ''; s.className = isErr ? 'err' : '';
+}
+
+/* ---------- Environment detection ---------- */
+function isStandalone() {
+  return window.navigator.standalone === true ||
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+}
+function isInAppBrowser() {
+  var ua = navigator.userAgent || '';
+  if (/WhatsApp|Telegram|FBAN|FBAV|Instagram|Line\/|MicroMessenger|Snapchat|Twitter|TikTok/i.test(ua)) return true;
+  if (/CriOS|FxiOS|EdgiOS|OPiOS|YaBrowser/i.test(ua)) return true;          // Chrome/Firefox/Edge on iOS
+  var isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIOS && !/Safari/i.test(ua)) return true;                            // WKWebView in-app
+  if (isIOS && /AppleWebKit/i.test(ua) && !/Version\/[\d.]+.*Safari/i.test(ua)) return true;
+  return false;
+}
+
+/* ---------- IndexedDB ---------- */
+function idbOpen() {
+  return new Promise(function (resolve, reject) {
+    var req = indexedDB.open('hmi-ios-shell', 1);
+    req.onupgradeneeded = function () { req.result.createObjectStore('kv'); };
+    req.onsuccess = function () { resolve(req.result); };
+    req.onerror = function () { reject(req.error); };
+  });
+}
+function idbGet(db, key) {
+  return new Promise(function (resolve, reject) {
+    var r = db.transaction('kv', 'readonly').objectStore('kv').get(key);
+    r.onsuccess = function () { resolve(r.result); };
+    r.onerror = function () { reject(r.error); };
+  });
+}
+function idbPut(db, key, val) {
+  return new Promise(function (resolve, reject) {
+    var tx = db.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(val, key);
+    tx.oncomplete = function () { resolve(); };
+    tx.onerror = function () { reject(tx.error); };
+  });
+}
+function recordKey() { return 'app:' + (cfg ? cfg.m : ''); }
+
+/* ---------- Key material parsing (base64 or hex, 32 bytes) ---------- */
+function parseKeyMaterial(s) {
+  s = String(s || '').trim();
+  if (/^[0-9a-fA-F]{64}$/.test(s)) {
+    var out = new Uint8Array(32);
+    for (var i = 0; i < 32; i++) out[i] = parseInt(s.substr(i * 2, 2), 16);
+    return out;
+  }
+  var b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  var bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (var j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
+  if (bytes.length !== 32) throw new Error('key length ' + bytes.length);
+  return bytes;
+}
+
+/* ---------- Decrypt + decompress + container ---------- */
+async function decryptPayload(key, payloadBuf) {
+  var buf = new Uint8Array(payloadBuf);
+  var iv, ct, aad;
+  var magic = String.fromCharCode(buf[0], buf[1], buf[2], buf[3]);
+  if (magic === 'HSI1') {                       // documented format
+    iv = buf.slice(4, 16); aad = buf.slice(0, 16); ct = buf.slice(16);
+  } else {                                      // bare IV(12) || ciphertext || tag(16)
+    iv = buf.slice(0, 12); aad = undefined; ct = buf.slice(12);
+  }
+  var params = { name: 'AES-GCM', iv: iv, tagLength: 128 };
+  if (aad) params.additionalData = aad;
+  return crypto.subtle.decrypt(params, key, ct);
+}
+async function maybeGunzip(buf) {
+  var b = new Uint8Array(buf);
+  if (!(b[0] === 0x1f && b[1] === 0x8b)) return buf;   // not gzip: use as-is
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('هذا الإصدار من سفاري لا يدعم فك الضغط — حدّث iOS');
+  }
+  var stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).arrayBuffer();
+}
+function parseContainer(buf) {
+  var b = new Uint8Array(buf);
+  var magic = String.fromCharCode(b[0], b[1], b[2], b[3]);
+  var files = {};
+  if (magic === 'HSW1') {                        // same container as Android shell
+    var dv = new DataView(buf), off = 4;
+    var count = dv.getUint32(off); off += 4;
+    for (var i = 0; i < count; i++) {
+      var plen = dv.getUint16(off); off += 2;
+      var path = new TextDecoder().decode(b.slice(off, off + plen)); off += plen;
+      var len = dv.getUint32(off); off += 4;
+      files[path] = b.slice(off, off + len); off += len;
+    }
+    return files;
+  }
+  var text = new TextDecoder().decode(b).trim();
+  if (text.charAt(0) === '{') {                  // JSON bundle {files:{path:base64}}
+    var obj = JSON.parse(text);
+    Object.keys(obj.files || {}).forEach(function (path) {
+      var bin = atob(obj.files[path]), arr = new Uint8Array(bin.length);
+      for (var j = 0; j < bin.length; j++) arr[j] = bin.charCodeAt(j);
+      files[path] = arr;
+    });
+    return files;
+  }
+  files['index.html'] = b;                       // single HTML document
+  return files;
+}
+var MIME = { html:'text/html', htm:'text/html', js:'text/javascript', css:'text/css',
+  json:'application/json', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg',
+  gif:'image/gif', svg:'image/svg+xml', webp:'image/webp', woff2:'font/woff2',
+  woff:'font/woff', ttf:'font/ttf', mp3:'audio/mpeg', mp4:'video/mp4' };
+function renderApp(files) {
+  var entry = files['index.html'];
+  if (!entry) throw new Error('لا توجد صفحة رئيسية داخل النسخة');
+  var html = new TextDecoder().decode(entry);
+  // Rewrite references to bundled assets as blob URLs (multi-file bundles).
+  Object.keys(files).forEach(function (path) {
+    if (path === 'index.html') return;
+    var ext = (path.split('.').pop() || '').toLowerCase();
+    var url = URL.createObjectURL(new Blob([files[path]], { type: MIME[ext] || 'application/octet-stream' }));
+    html = html.split('"' + path + '"').join('"' + url + '"')
+               .split("'" + path + "'").join("'" + url + "'")
+               .split('"' + './' + path + '"').join('"' + url + '"');
+  });
+  ['gateInApp','gateSafari','gateWelcome','gateError'].forEach(function (g) { $(g).classList.add('hidden'); });
+  var frame = $('appFrame');
+  frame.style.display = 'block';
+  frame.srcdoc = html;
+  document.body.classList.add('app-open');
+  if (cfg && cfg.id) {
+    var wm = $('watermark');
+    wm.textContent = cfg.id; wm.style.display = 'block';
+  }
+}
+async function openStored(rec) {
+  var plain = await decryptPayload(rec.key, rec.payload);
+  var raw = await maybeGunzip(plain);
+  renderApp(parseContainer(raw));
+}
+
+/* ---------- Activation (standalone only — never before install) ---------- */
+async function activate() {
+  var btn = $('startBtn');
+  btn.disabled = true;
+  try {
+    setStatus('جاري التحميل…');
+    if (navigator.storage && navigator.storage.persist) {
+      try { await navigator.storage.persist(); } catch (e) {}
+    }
+    var token = null;
+    try { token = sessionStorage.getItem(LS_TOK) || localStorage.getItem(LS_TOK); } catch (e) {}
+    if (!token) throw new Error('رابط التفعيل غير موجود — افتح الرابط الأصلي في سفاري ثم ثبّت التطبيق من جديد');
+    setStatus('جارٍ الاتصال بخادم التفعيل…');
+    var resp = await fetch('https://pwpush.com/p/' + encodeURIComponent(token) + '.json', {
+      headers: { 'Accept': 'application/json' }, cache: 'no-store'
+    });
+    if (resp.status === 404) throw new Error('هذه النسخة مفعّلة مسبقاً على جهاز آخر');
+    if (!resp.ok) throw new Error('فشل الاتصال بخادم التفعيل (' + resp.status + ') — تحقق من الإنترنت وحاول مجدداً');
+    var data = await resp.json();
+    if (!data || data.expired === true || !data.payload) {
+      throw new Error('هذه النسخة مفعّلة مسبقاً على جهاز آخر');
+    }
+    setStatus('تم الاستلام — جارٍ تجهيز التطبيق…');
+    var keyBytes = parseKeyMaterial(data.payload);
+    var key = await crypto.subtle.importKey('raw', keyBytes,
+      { name: 'AES-GCM', length: 256 }, false, ['decrypt']);   // extractable: false
+    keyBytes.fill(0);
+    var payloadResp = await fetch('./machines/' + encodeURIComponent(cfg.m) + '/payload.bin', { cache: 'no-store' });
+    if (!payloadResp.ok) throw new Error('تعذّر تحميل ملف التطبيق (' + payloadResp.status + ')');
+    var payload = await payloadResp.arrayBuffer();
+    // Prove decryptability BEFORE burning anything else / storing.
+    var plain = await decryptPayload(key, payload);
+    var raw = await maybeGunzip(plain);
+    var files = parseContainer(raw);
+    var db = await idbOpen();
+    await idbPut(db, recordKey(), { key: key, payload: payload, cfg: cfg, activatedAt: Date.now() });
+    try { localStorage.removeItem(LS_TOK); sessionStorage.removeItem(LS_TOK); } catch (e) {}
+    setStatus('');
+    renderApp(files);
+  } catch (err) {
+    setStatus(err && err.message ? err.message : 'حدث خطأ غير متوقع — حاول مجدداً', true);
+    btn.disabled = false;
+  }
+}
+
+/* ---------- Boot: three gates ---------- */
+async function boot() {
+  if ('serviceWorker' in navigator) {
+    try { navigator.serviceWorker.register('./sw.js'); } catch (e) {}
+  }
+  if (!cfg || !cfg.m) { show('gateError'); return; }
+  var iconSrc = './machines/' + encodeURIComponent(cfg.m) + '/icon.png';
+  ['iconA','iconB','iconC'].forEach(function (id) {
+    var el = $(id); el.src = iconSrc;
+    el.onerror = function () { el.style.visibility = 'hidden'; };
+  });
+  ['nameA','nameB','nameC'].forEach(function (id) { $(id).textContent = cfg.n || 'تطبيق التدريب'; });
+  if (cfg.id) $('serialLine').textContent = cfg.id;
+
+  if (!isStandalone()) {
+    // NEVER call pwpush here: the one-time key must not burn before install.
+    show(isInAppBrowser() ? 'gateInApp' : 'gateSafari');
+    return;
+  }
+  // Standalone: open offline if already activated, else welcome.
+  try {
+    var db = await idbOpen();
+    var rec = await idbGet(db, recordKey());
+    if (rec && rec.key && rec.payload) { await openStored(rec); return; }
+  } catch (e) { /* fall through to welcome; activation will surface the real error */ }
+  show('gateWelcome');
+}
+$('startBtn').addEventListener('click', activate);
+$('copyLinkBtn').addEventListener('click', async function () {
+  // Rebuild the original install link (hash included) for pasting into Safari.
+  var token = '';
+  try { token = localStorage.getItem(LS_TOK) || ''; } catch (e) {}
+  var link = location.origin + location.pathname + '#m=' + encodeURIComponent(cfg.m) +
+    '&n=' + encodeURIComponent(cfg.n || '') + (token ? '&t=' + encodeURIComponent(token) : '') +
+    (cfg.id ? '&id=' + encodeURIComponent(cfg.id) : '');
+  try {
+    await navigator.clipboard.writeText(link);
+    $('statusA').textContent = 'تم نسخ الرابط — الصقه في متصفح سفاري';
+  } catch (e) {
+    $('statusA').textContent = link;
+  }
+});
+boot();
+</script>
+</body>
+</html>
